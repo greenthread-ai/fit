@@ -1,4 +1,21 @@
-import type { Node, GPU, Interconnect, SkuRow } from './types'
+import { Copy, Plus, Trash2 } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
+import type { GPU, Interconnect, Node, SkuRow } from './types'
 
 interface Props {
   nodes: Node[]
@@ -6,9 +23,17 @@ interface Props {
   skus: SkuRow[]
 }
 
-const INTERCONNECTS: Interconnect[] = ['nvlink', 'nvswitch', 'pcie', 'infiniband', 'ethernet']
+const INTERCONNECTS: Interconnect[] = [
+  'nvlink',
+  'nvswitch',
+  'pcie',
+  'infiniband',
+  'ethernet',
+]
 
 export function InventoryEditor({ nodes, setNodes, skus }: Props) {
+  const skusByVendor = groupBy(skus, (s) => s.vendor || 'other')
+
   const addNode = () => {
     const idx = nodes.length
     setNodes((prev) => [
@@ -23,7 +48,8 @@ export function InventoryEditor({ nodes, setNodes, skus }: Props) {
     ])
   }
 
-  const removeNode = (i: number) => setNodes((prev) => prev.filter((_, idx) => idx !== i))
+  const removeNode = (i: number) =>
+    setNodes((prev) => prev.filter((_, idx) => idx !== i))
 
   const updateNode = (i: number, patch: Partial<Node>) =>
     setNodes((prev) => prev.map((n, idx) => (idx === i ? { ...n, ...patch } : n)))
@@ -93,88 +119,180 @@ export function InventoryEditor({ nodes, setNodes, skus }: Props) {
     )
 
   return (
-    <div>
+    <div className="space-y-3">
       {nodes.map((node, ni) => {
         const totalMem = node.gpus.reduce((a, g) => a + g.memory_free_gb, 0)
         return (
-          <div className="node" key={ni}>
-            <div className="node-head">
-              <input
+          <div
+            key={ni}
+            className="rounded-lg border bg-background p-3"
+          >
+            <div className="flex items-center gap-2">
+              <Input
                 value={node.name}
                 onChange={(e) => updateNode(ni, { name: e.target.value })}
                 placeholder="node name"
+                aria-label="Node name"
+                className="h-8 flex-1 text-sm"
               />
-              <select
+              <Select
                 value={node.interconnect ?? 'nvlink'}
-                onChange={(e) => updateNode(ni, { interconnect: e.target.value as Interconnect })}
+                onValueChange={(v) => updateNode(ni, { interconnect: v as Interconnect })}
               >
-                {INTERCONNECTS.map((ic) => (
-                  <option key={ic} value={ic}>
-                    {ic}
-                  </option>
-                ))}
-              </select>
-              <button className="danger" onClick={() => removeNode(ni)} title="remove node">
-                ×
-              </button>
+                <SelectTrigger className="h-8 w-[130px] text-xs" aria-label="Interconnect">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {INTERCONNECTS.map((ic) => (
+                    <SelectItem key={ic} value={ic}>
+                      {ic}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-8 w-8 text-muted-foreground hover:text-destructive"
+                    onClick={() => removeNode(ni)}
+                    aria-label={`Remove ${node.name}`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Remove node</TooltipContent>
+              </Tooltip>
             </div>
-            <div className="node-meta">
-              {node.gpus.length} GPU{node.gpus.length === 1 ? '' : 's'} · {totalMem.toFixed(0)} GB free
+            <p className="mt-1.5 text-[11px] text-muted-foreground">
+              {node.gpus.length} GPU{node.gpus.length === 1 ? '' : 's'} ·{' '}
+              {totalMem.toFixed(0)} GB free
+            </p>
+
+            <div className="mt-2 space-y-1.5">
+              {node.gpus.map((g, gi) => (
+                <div
+                  key={gi}
+                  className="space-y-1.5 rounded-md border bg-card/50 p-2"
+                >
+                  <div className="flex items-center gap-1.5">
+                    <Input
+                      value={g.id}
+                      onChange={(e) => updateGPU(ni, gi, { id: e.target.value })}
+                      aria-label="GPU id"
+                      className="h-7 flex-1 font-mono text-[11px]"
+                    />
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-7 w-7 text-muted-foreground"
+                          onClick={() => cloneGPU(ni, gi)}
+                          aria-label="Clone GPU"
+                        >
+                          <Copy className="h-3 w-3" />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>Clone GPU</TooltipContent>
+                    </Tooltip>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                          onClick={() => removeGPU(ni, gi)}
+                          aria-label="Remove GPU"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>Remove GPU</TooltipContent>
+                    </Tooltip>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <Select
+                      value={g.model}
+                      onValueChange={(v) => updateGPU(ni, gi, { model: v })}
+                    >
+                      <SelectTrigger className="h-7 flex-1 text-xs" aria-label="GPU model">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {Object.entries(skusByVendor).map(([vendor, list]) => (
+                          <SelectGroup key={vendor}>
+                            <SelectLabel>{vendor}</SelectLabel>
+                            {list.map((s) => (
+                              <SelectItem key={s.id} value={s.id}>
+                                {s.id}{' '}
+                                <span className="text-muted-foreground">
+                                  ({s.memory_gb} GB)
+                                </span>
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <div className="flex items-center gap-1">
+                      <span className="text-[10.5px] text-muted-foreground">total</span>
+                      <Input
+                        type="number"
+                        value={g.memory_total_gb}
+                        onChange={(e) =>
+                          updateGPU(ni, gi, { memory_total_gb: Number(e.target.value) })
+                        }
+                        className="h-7 w-16 text-right text-xs"
+                        aria-label="Total memory (GB)"
+                      />
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <span className="text-[10.5px] text-muted-foreground">free</span>
+                      <Input
+                        type="number"
+                        value={g.memory_free_gb}
+                        onChange={(e) =>
+                          updateGPU(ni, gi, { memory_free_gb: Number(e.target.value) })
+                        }
+                        className="h-7 w-16 text-right text-xs"
+                        aria-label="Free memory (GB)"
+                      />
+                    </div>
+                  </div>
+                </div>
+              ))}
             </div>
 
-            {node.gpus.map((g, gi) => (
-              <div className="gpu" key={gi}>
-                <div className="gpu-line">
-                  <input
-                    className="id-input"
-                    value={g.id}
-                    onChange={(e) => updateGPU(ni, gi, { id: e.target.value })}
-                    title="GPU ID"
-                  />
-                  <span className="actions">
-                    <button onClick={() => cloneGPU(ni, gi)} title="clone">⧉</button>
-                    <button className="danger" onClick={() => removeGPU(ni, gi)} title="remove">×</button>
-                  </span>
-                </div>
-                <div className="gpu-line">
-                  <select
-                    className="sku-select"
-                    value={g.model}
-                    onChange={(e) => updateGPU(ni, gi, { model: e.target.value })}
-                  >
-                    {skus.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.id} ({s.memory_gb}GB)
-                      </option>
-                    ))}
-                  </select>
-                  <span className="num-label">total</span>
-                  <input
-                    className="num-input"
-                    type="number"
-                    value={g.memory_total_gb}
-                    onChange={(e) => updateGPU(ni, gi, { memory_total_gb: Number(e.target.value) })}
-                    title="total GB"
-                  />
-                  <span className="num-label">free</span>
-                  <input
-                    className="num-input"
-                    type="number"
-                    value={g.memory_free_gb}
-                    onChange={(e) => updateGPU(ni, gi, { memory_free_gb: Number(e.target.value) })}
-                    title="free GB"
-                  />
-                </div>
-              </div>
-            ))}
-            <button onClick={() => addGPU(ni)} style={{ marginTop: 4, fontSize: 11 }}>
-              + GPU
-            </button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => addGPU(ni)}
+              className="mt-2 h-7 w-full text-xs"
+              disabled={skus.length === 0}
+            >
+              <Plus className="h-3 w-3" />
+              Add GPU
+            </Button>
           </div>
         )
       })}
 
-      <button onClick={addNode}>+ Node</button>
+      <Button variant="outline" size="sm" onClick={addNode} className="w-full">
+        <Plus className="h-3.5 w-3.5" />
+        Add node
+      </Button>
     </div>
   )
+}
+
+function groupBy<T>(arr: T[], key: (t: T) => string): Record<string, T[]> {
+  const out: Record<string, T[]> = {}
+  for (const item of arr) {
+    const k = key(item)
+    if (!out[k]) out[k] = []
+    out[k].push(item)
+  }
+  return out
 }
