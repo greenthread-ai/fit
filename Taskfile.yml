@@ -1,0 +1,121 @@
+# https://taskfile.dev
+
+version: "3"
+
+dotenv: [".env", ".env.local"]
+
+vars:
+  BINARY: fit
+  WEB_DIR: web
+  EMBED_DIR: internal/webui/dist
+  SERVER_PKG: ./cmd/fit
+
+tasks:
+  default:
+    cmds:
+      - echo "Run 'task --list' to see available tasks. Try 'task web:dev' and 'task server:dev' in two terminals."
+    silent: true
+
+  # ---- Web ----
+
+  web:install:
+    desc: Install web dependencies
+    dir: "{{.WEB_DIR}}"
+    cmds:
+      - npm install
+    sources:
+      - package.json
+      - package-lock.json
+    generates:
+      - node_modules/.package-lock.json
+
+  web:dev:
+    desc: Run the Vite dev server (:5173, proxies /api → :8080)
+    dir: "{{.WEB_DIR}}"
+    deps: [web:install]
+    cmds:
+      - npm run dev
+
+  web:build:
+    desc: Build the SPA into internal/webui/dist (for the Go embed)
+    dir: "{{.WEB_DIR}}"
+    deps: [web:install]
+    cmds:
+      - npm run build
+
+  web:lint:
+    desc: Lint the web sources
+    dir: "{{.WEB_DIR}}"
+    deps: [web:install]
+    cmds:
+      - npm run lint
+
+  # ---- Server ----
+
+  server:dev:
+    desc: Run the Go server (:8080)
+    cmds:
+      - go run {{.SERVER_PKG}} {{.CLI_ARGS}}
+
+  build:server:
+    desc: Build just the Go binary (assumes web already built into internal/webui/dist)
+    cmds:
+      - mkdir -p bin
+      - go build -o bin/{{.BINARY}} {{.SERVER_PKG}}
+
+  build:
+    desc: Full production build (web → embed → Go binary)
+    cmds:
+      - task: web:build
+      - task: build:server
+
+  # ---- Auxiliary commands ----
+
+  calibrate:
+    desc: "Run the calibration tool. Pass flags after --, e.g. task calibrate -- --help"
+    cmds:
+      - go run ./cmd/calibrate {{.CLI_ARGS}}
+
+  gen-vllm-archs:
+    desc: "Regenerate the vLLM architecture catalog. Pass flags after --, e.g. task gen-vllm-archs -- --help"
+    cmds:
+      - go run ./cmd/gen-vllm-archs {{.CLI_ARGS}}
+
+  # ---- Quality ----
+
+  test:
+    desc: Run Go tests
+    cmds:
+      - go test ./...
+
+  vet:
+    desc: Run go vet
+    cmds:
+      - go vet ./...
+
+  tidy:
+    desc: Tidy Go modules
+    cmds:
+      - go mod tidy
+
+  lint:
+    desc: Run all linters (web + go vet)
+    cmds:
+      - task: web:lint
+      - task: vet
+
+  # ---- Docker ----
+
+  docker:build:
+    desc: Build the production Docker image
+    cmds:
+      - docker build -t {{.BINARY}}:latest .
+
+  # ---- Clean ----
+
+  clean:
+    desc: Remove build artifacts (bin/, embed dir, web node_modules)
+    cmds:
+      - rm -rf bin
+      - rm -rf {{.EMBED_DIR}}
+      - rm -rf {{.WEB_DIR}}/node_modules
