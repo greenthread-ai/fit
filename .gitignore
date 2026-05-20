@@ -1,0 +1,25 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Go build artifacts
+/fit
+/bin/
+/dist/
+*.test
+*.out
+coverage.txt
+
+# Stale dev-server output (Vite now builds into internal/webui/dist for embedding)
+/web/dist/
+
+# Node / Vite
+/web/node_modules/
+/web/.vite/
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
