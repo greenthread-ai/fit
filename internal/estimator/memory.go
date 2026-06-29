@@ -115,17 +115,40 @@ func (c *Constants) audioWeightsBytes(in MemoryInputs) float64 {
 	return float64(in.Profile.Multimodal.Audio.Params) * bpp
 }
 
-// KVPerTokenBytes is the per-token KV cache size for the standard GQA path,
-// independent of TP. Exposed for tests.
+// KVPerTokenBytes is the per-token (growing) KV cache size, independent of TP.
+// Exposed for tests.
+//
+// For hybrid linear/SSM models only the full-attention layers grow with
+// sequence length; the fixed recurrent state is a per-request term added in
+// kvCacheBytes, not here.
 func KVPerTokenBytes(p *api.ModelProfile, kvDtype string) float64 {
 	dtypeBytes := kvDtypeBytes(kvDtype, p.TorchDtype)
 	switch p.AttentionType {
 	case model.AttnMLA:
-		// MLA: per layer (kv_lora_rank + qk_rope_head_dim) — tiny.
-		// We don't have those in api.ModelProfile, so we approximate using
-		// a heuristic: head_dim represents v_head_dim, and we add a 64-dim
-		// rope channel. Sufficient for v1 ranking.
-		return float64(p.NumLayers) * float64(p.HeadDim+64) * dtypeBytes
+		// MLA: one compressed latent per layer, NOT per head (SPEC §4.3):
+		//   num_layers × (kv_lora_rank + qk_rope_head_dim) × kv_dtype_bytes
+		// DeepSeek-V3: (512 + 64). Fully replicated across TP ranks.
+		latent := float64(p.HeadDim + 64) // fallback if MLA geometry missing
+		if p.MLA != nil {
+			latent = float64(p.MLA.KVLoraRank + p.MLA.QKRopeHeadDim)
+		}
+		kv := float64(p.NumLayers) * latent * dtypeBytes
+		// DSA lightning-indexer cache: the indexer caches a single key per
+		// token (MQA-style, index_head_dim wide) in FP8 (1 byte) regardless of
+		// kv_dtype. The index_n_heads are query heads — not cached. This is a
+		// modest add-on to the compressed MLA latent.
+		if p.MLA != nil && p.MLA.IndexHeadDim > 0 && p.MLA.IndexTopK > 0 {
+			kv += float64(p.NumLayers) * float64(p.MLA.IndexHeadDim) * 1.0
+		}
+		return kv
+	case model.AttnLinear:
+		// Hybrid linear attention: only the full-attention layers hold a
+		// growing KV cache; linear layers contribute fixed state (per request).
+		fullLayers := p.NumLayers
+		if p.Hybrid != nil && p.Hybrid.FullAttnLayers > 0 {
+			fullLayers = p.Hybrid.FullAttnLayers
+		}
+		return 2 * float64(fullLayers) * float64(p.NumKVHeads) * float64(p.HeadDim) * dtypeBytes
 	default:
 		return 2 * float64(p.NumLayers) * float64(p.NumKVHeads) * float64(p.HeadDim) * dtypeBytes
 	}
@@ -154,8 +177,24 @@ func (c *Constants) kvCacheBytes(in MemoryInputs) float64 {
 	if p.SlidingWindow != nil && *p.SlidingWindow > 0 && *p.SlidingWindow < effLen {
 		effLen = *p.SlidingWindow
 	}
+	// Pooling/embedding models run prefill only: no decode-phase KV growth.
+	// The transient prefill KV is bounded by input length, not max_model_len.
+	if p.Pooling {
+		inTok := in.Workload.AvgInputTokens
+		if inTok == 0 || inTok > effLen {
+			inTok = effLen
+		}
+		return kvPerTok * float64(inTok) * float64(in.Engine.MaxNumSeqs)
+	}
 
 	tot := kvPerTok * float64(effLen) * float64(in.Engine.MaxNumSeqs)
+
+	// Hybrid linear/SSM models: each fixed-state layer holds a constant
+	// recurrent+conv state per concurrent request, independent of context
+	// length (SPEC §4.3). Add it to the KV budget.
+	if p.Hybrid != nil && p.Hybrid.FixedStateLayers > 0 {
+		tot += float64(p.Hybrid.StateBytesPerLayer) * float64(p.Hybrid.FixedStateLayers) * float64(in.Engine.MaxNumSeqs)
+	}
 
 	// Multimodal token budget: image/audio tokens consume KV like text.
 	if in.Workload.Multimodal != nil && p.Multimodal != nil {

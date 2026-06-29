@@ -31,6 +31,8 @@ func Default() *Constants {
 			"moe_llm":               22,
 			"mla_moe_llm":           24,
 			"hybrid_ssm_llm":        20,
+			"hybrid_linear_llm":     20,
+			"embedding_llm":         14,
 			"multimodal_vision_llm": 18,
 			"multimodal_audio_llm":  18,
 			"audio_encoder_decoder": 16,

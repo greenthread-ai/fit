@@ -306,20 +306,31 @@ We send `Authorization: Bearer {hf_token}` when the caller supplies one. Token i
 
 ### 3.2 Architecture classification
 
-Read `config.architectures[0]` and map to a family handler:
+Resolution is **config-shape first, allowlist second** (`model.Registry.HandlerFor`).
+The arch-name allowlist alone is brittle: vendors rename classes (GLM-5.2's
+`GlmMoeDsaForCausalLM` is MLA+DSA but name-sorts into MoE), reuse a generic
+class for a different runner (Qwen3-Embedding ships `Qwen3ForCausalLM` but runs
+pooling), or land a hybrid model in the Dense bin (MiniMax-M1). So for text
+models we override the allowlist from the config's *attention shape*:
 
-| HF class | Family | Notes |
+| Signal in `config.json` (or nested `text_config`) | Family | Notes |
 |---|---|---|
-| `LlamaForCausalLM`, `MistralForCausalLM`, `Qwen2ForCausalLM`, `Qwen3ForCausalLM`, `GemmaForCausalLM`, `Phi3ForCausalLM`, ... | `dense_llm` | Standard GQA decoder. |
-| `MixtralForCausalLM`, `Qwen2MoeForCausalLM`, `Qwen3MoeForCausalLM`, `GptOssForCausalLM`, `DbrxForCausalLM` | `moe_llm` | Sparse MoE with GQA attention. |
-| `DeepseekV2ForCausalLM`, `DeepseekV3ForCausalLM` | `mla_moe_llm` | MLA attention + MoE. KV cache math is *different*. |
-| `JambaForCausalLM`, hybrid-attention variants | `hybrid_ssm_llm` | Mix of attention and Mamba/SSM layers. |
-| `LlavaForConditionalGeneration`, `LlavaNextForConditionalGeneration`, `Qwen2VLForConditionalGeneration`, `PixtralForConditionalGeneration`, `InternVLChatModel` | `multimodal_vision_llm` | Vision encoder + LLM backbone. |
-| `WhisperForConditionalGeneration` | `audio_encoder_decoder` | Encoder–decoder, separate handling. |
-| `Qwen2AudioForConditionalGeneration` | `multimodal_audio_llm` | Audio encoder + LLM backbone. |
-| Anything else | `unsupported` | Return `model_unsupported` verdict. |
+| sentence-transformers repo markers (`modules.json`, `1_Pooling/`) or pooling tag | `embedding_llm` | Prefill-only; no decode KV, no TPOT/decode SLO. Wins over arch string. |
+| `kv_lora_rank>0`, or `qk_rope_head_dim`+`qk_nope_head_dim`, or `model_type` ∈ {`deepseek_v4`,`glm_moe_dsa`} | `mla_moe_llm` | MLA latent KV (§4.3). DeepSeek V4 omits `kv_lora_rank` → `head_dim` is the latent. `index_*` ⇒ DSA. |
+| `attn_type_list` contains 0, or `layer_types`/`linear_*_head_dim`/`full_attention_interval` | `hybrid_linear_llm` | Lightning/Gated-DeltaNet. Growing KV only on full-attn layers + fixed linear state (MiniMax Text-01/M1, Qwen3-Next/3.5). |
+| `mamba_d_state`/`ssm_state_size` present, or `layer_types` with SSM split | `hybrid_ssm_llm` | Mamba/SSM fixed conv+state per request. |
+| `n_routed_experts`/`num_local_experts`/`num_experts > 0` (not caught above) | `moe_llm` | Catches MoE in the Dense bin (MiniMax-M2). |
+| `LlamaForCausalLM`, `MistralForCausalLM`, `Qwen3ForCausalLM`, ... | `dense_llm` | Standard GQA decoder. |
+| `DeepseekV2/V3/V4ForCausalLM`, `KimiK2`(=`DeepseekV3ForCausalLM`) | `mla_moe_llm` | MLA attention + MoE. KV cache math is *different* (§4.3). |
+| `Llava*`, `Qwen2VLForConditionalGeneration`, `InternVLChatModel`, ... | `multimodal_vision_llm` | Vision + LLM. Allowlist-only; text overrides do **not** apply. |
+| `WhisperForConditionalGeneration` | `audio_encoder_decoder` | Encoder–decoder. |
+| `Qwen2AudioForConditionalGeneration` | `multimodal_audio_llm` | Audio + LLM. |
+| Unknown arch, but valid decoder dims | `dense_llm`/`moe_llm` | Config-shape fallback instead of `model_unsupported`. |
 
-Maintain an explicit allowlist of architecture strings; reject unknown ones rather than guessing. The allowlist is sourced from vLLM's [Supported Models](https://docs.vllm.ai/en/latest/models/supported_models.html) page and pinned per release.
+Multimodal/audio/omni/enc-dec families are **never** re-routed by the text
+overrides. The allowlist is still generated from vLLM's [Supported Models]
+(https://docs.vllm.ai/en/latest/models/supported_models.html) registry via
+`cmd/gen-vllm-archs`, but is now a fallback, not the sole source of truth.
 
 ### 3.3 Quantization detection
 
@@ -441,22 +452,61 @@ This is the *worst case*. vLLM with paged attention only allocates as needed, bu
 effective_seq_len = min(max_model_len, sliding_window)
 ```
 
-**MLA (DeepSeek):**
+**MLA (DeepSeek V2/V3/V3.2, Kimi K2, GLM-5.2):**
 
 ```
 kv_per_token_bytes = num_layers × (kv_lora_rank + qk_rope_head_dim) × kv_dtype_bytes
 ```
 
-Read `kv_lora_rank` and `qk_rope_head_dim` from config (DeepSeek-V3: 512 and 64). KV does **not** divide by TP — fully replicated per device. This is the reason `TP=1, DP=N, EP=N` is the recommended mode.
+Read `kv_lora_rank` and `qk_rope_head_dim` from config (DeepSeek-V3: 512 and 64).
+These are plumbed through `ModelProfile.MLA` — the handler no longer falls back
+to a `head_dim+64` approximation. KV does **not** divide by TP (fully replicated
+per device), which is why `TP=1, DP=N, EP=N` is the recommended mode.
 
-**Hybrid SSM:** each Mamba layer holds a fixed-size state per request (not growing with seq_len). For each request:
+*DeepSeek V4* (`deepseek_v4`) drops `kv_lora_rank`/`qk_nope_head_dim`/`v_head_dim`
+and exposes only `head_dim` (512) as the compressed latent; the handler maps
+`head_dim → kv_lora_rank` so the same formula applies (and never errors on the
+missing classic fields).
+
+**DSA — DeepSeek Sparse Attention** (`index_*` fields; V3.2-Exp, V4, GLM-5.2):
+adds a small FP8 lightning-indexer cache (one MQA-style key per token):
 
 ```
-ssm_state_per_layer = ssm_state_size × ssm_d_inner × dtype_bytes
+dsa_index_bytes = num_layers × index_head_dim × 1   // FP8, regardless of kv_dtype
+```
+
+and caps long-context *attention compute* to `index_topk` attended tokens
+(O(n·topk), reflected in the prefill TTFT term, §5).
+
+**Hybrid linear attention** (MiniMax Text-01/M1, Qwen3-Next/3.5): only the
+full-attention layers hold a growing KV cache; the linear (lightning / Gated
+DeltaNet) layers each hold a fixed-size recurrent state per request. Count full
+layers from `attn_type_list` (1 = full), `layer_types`, or
+`full_attention_interval`:
+
+```
+kv_per_token_bytes = 2 × num_full_attn_layers × num_kv_heads × head_dim × kv_dtype_bytes
+linear_state_per_layer = num_heads × head_dim² × dtype_bytes        // lightning
+                       = value_heads × key_dim × value_dim × dtype  // gated deltanet (+ conv)
+fixed_state_total = linear_state_per_layer × num_linear_layers × max_num_seqs
+```
+
+Treating these as dense GQA over all layers overestimates KV by the linear:full
+ratio (≈8× for MiniMax-M1's 70:10 split).
+
+**Hybrid SSM:** each Mamba layer holds a fixed-size conv+state per request (not
+growing with seq_len). For each request:
+
+```
+ssm_state_per_layer = (d_inner × d_state + d_inner × d_conv) × dtype_bytes  // d_inner ≈ expand × hidden
 ssm_state_total = ssm_state_per_layer × num_ssm_layers × max_num_seqs
 ```
 
-Add this to KV cache budget; the attention layers contribute as normal.
+Add this to the KV cache budget; the attention layers contribute as normal.
+
+**Pooling / embedding models** (Qwen3-Embedding): run a single prefill forward
+with no decode loop, so KV is bounded by *input* length, not `max_model_len`,
+and decode/TPOT SLOs do not apply.
 
 ### 4.4 Activations
 
@@ -474,6 +524,8 @@ activations_peak_per_gpu = max_num_batched_tokens × hidden_size × A_family × 
 | `dense_llm` | 18 | Covers QKV projections, attention buffers, FFN intermediate. |
 | `moe_llm` | 22 | Router + top-k buffers add overhead. |
 | `mla_moe_llm` | 24 | MLA decompression buffers. |
+| `hybrid_linear_llm` | 20 | Lightning / Gated-DeltaNet state + full-attn layers. |
+| `embedding_llm` | 14 | Prefill-only; no decode activation peak. |
 | `multimodal_vision_llm` | 18 + vision tower activations | Vision tower has its own peak during image encoding (§7). |
 
 `cuda_graph_overhead_per_gpu`:

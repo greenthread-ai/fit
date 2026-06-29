@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -105,6 +106,7 @@ func (c *Client) Fetch(ctx context.Context, hfID, revision, token string) (*Mode
 		WeightsBytesTotal: weightsBytes,
 		Gated:             repo.gatedString(),
 		Private:           repo.Private,
+		IsPooling:         repo.isPooling(),
 	}
 	if idxOK {
 		mm.SfIndex = &idx
@@ -118,9 +120,42 @@ func (c *Client) Fetch(ctx context.Context, hfID, revision, token string) (*Mode
 // HF returns `gated` as either bool (false) or string ("auto"/"manual"),
 // so we accept it as raw JSON and normalize at use-time.
 type repoInfo struct {
-	SHA     string          `json:"sha"`
-	Gated   json.RawMessage `json:"gated"`
-	Private bool            `json:"private"`
+	SHA      string          `json:"sha"`
+	Gated    json.RawMessage `json:"gated"`
+	Private  bool            `json:"private"`
+	Tags     []string        `json:"tags"`
+	Siblings []sibling       `json:"siblings"`
+}
+
+type sibling struct {
+	RFilename string `json:"rfilename"`
+}
+
+// poolingMarkers are repo file paths that identify a sentence-transformers /
+// pooling (embedding) checkpoint. Such repos frequently report a generative
+// architectures[0] (e.g. Qwen3-Embedding → Qwen3ForCausalLM), so the file
+// layout is the reliable signal.
+var poolingMarkers = []string{
+	"modules.json",
+	"config_sentence_transformers.json",
+	"sentence_bert_config.json",
+	"1_Pooling/config.json",
+}
+
+// isPooling reports whether the repo looks like an embedding/pooling model,
+// from its file list or the sentence-transformers tag.
+func (r *repoInfo) isPooling() bool {
+	if slices.Contains(r.Tags, "sentence-transformers") {
+		return true
+	}
+	for _, s := range r.Siblings {
+		for _, m := range poolingMarkers {
+			if s.RFilename == m || strings.HasPrefix(s.RFilename, "1_Pooling/") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // gatedString normalizes the polymorphic gated field to a string.

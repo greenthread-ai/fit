@@ -27,6 +27,12 @@ type ModelMetadata struct {
 	// both forms round-trip cleanly. Empty string == not gated.
 	Gated   string
 	Private bool
+	// IsPooling is set when the repo carries sentence-transformers markers
+	// (modules.json / 1_Pooling/) or a pooling-mode signal, indicating the
+	// checkpoint is served as an embedding model rather than a generator.
+	// Many embedding repos (Qwen3-Embedding) report a generative
+	// architectures[0] (Qwen3ForCausalLM), so this is the reliable signal.
+	IsPooling bool
 }
 
 // MemoryCache is an in-memory LRU implementation of Cache.

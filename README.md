@@ -24,7 +24,10 @@ The full design spec lives in [SPEC.md](./SPEC.md).
 - **Planner core** (`internal/{estimator,solver,model,gpu,hf}`) — memory and
   throughput math (roofline model), combinatorial config search, HuggingFace
   introspection, GPU SKU catalog, and per-architecture family handlers (dense,
-  MoE, MLA-MoE, hybrid SSM, multimodal vision/audio).
+  MoE, MLA-MoE + DSA, hybrid linear-attention, hybrid SSM, embedding/pooling,
+  multimodal vision/audio). Family routing is config-shape first (see
+  [SPEC.md §3.2](./SPEC.md)) so new/renamed architectures — DeepSeek V4,
+  GLM-5.2, Kimi K2, MiniMax M1/M2, Qwen3-Embedding — classify correctly.
 - **Calibration tooling** (`cmd/calibrate`) — skeleton for empirical
   calibration against real vLLM runs.
 - **vLLM architecture generator** (`cmd/gen-vllm-archs`) — scrapes upstream

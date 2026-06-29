@@ -89,9 +89,46 @@ type ModelProfile struct {
 	SlidingWindow                   *int               `json:"sliding_window"`
 	AttentionType                   string             `json:"attention_type"`
 	MoE                             *MoEProfile        `json:"moe"`
+	MLA                             *MLAProfile        `json:"mla,omitempty"`
+	Hybrid                          *HybridProfile     `json:"hybrid,omitempty"`
 	Multimodal                      *MultimodalProfile `json:"multimodal"`
 	SupportedQuantizationsInferred  []string           `json:"supported_quantizations_inferred"`
 	Pipeline                        *PipelineProfile   `json:"pipeline,omitempty"`
+	// Pooling marks an embedding/reranker model served prefill-only (no
+	// autoregressive decode). KV is sized to input length, not max_model_len,
+	// and decode/TPOT SLOs do not apply.
+	Pooling                         bool               `json:"pooling,omitempty"`
+}
+
+// MLAProfile carries Multi-head Latent Attention geometry so the estimator can
+// size the compressed KV cache per SPEC §4.3 (num_layers × (kv_lora_rank +
+// qk_rope_head_dim) × dtype) instead of the per-head GQA formula.
+//
+// DeepSeek V4 omits kv_lora_rank and exposes only head_dim as the latent dim;
+// the handler stores that value in KVLoraRank so the same formula applies.
+type MLAProfile struct {
+	KVLoraRank    int `json:"kv_lora_rank"`
+	QKRopeHeadDim int `json:"qk_rope_head_dim"`
+	QKNopeHeadDim int `json:"qk_nope_head_dim,omitempty"`
+	VHeadDim      int `json:"v_head_dim,omitempty"`
+	// DSA — DeepSeek Sparse Attention. When IndexTopK > 0 the model attends to
+	// at most IndexTopK tokens (O(n·topk) long-context attention) and carries a
+	// small FP8 indexer cache (IndexNHeads × IndexHeadDim per layer).
+	IndexNHeads  int `json:"index_n_heads,omitempty"`
+	IndexHeadDim int `json:"index_head_dim,omitempty"`
+	IndexTopK    int `json:"index_topk,omitempty"`
+}
+
+// HybridProfile describes a model that mixes growing-KV softmax-attention
+// layers with fixed-state layers (linear/lightning attention or Mamba/SSM).
+// Only FullAttnLayers contribute a KV cache that grows with sequence length;
+// the remaining layers each hold StateBytesPerLayer of fixed recurrent state
+// per request, independent of context length.
+type HybridProfile struct {
+	Kind              string `json:"kind"` // "linear" | "ssm"
+	FullAttnLayers    int    `json:"full_attn_layers"`
+	FixedStateLayers  int    `json:"fixed_state_layers"`
+	StateBytesPerLayer int64 `json:"state_bytes_per_layer"`
 }
 
 type NativeQuantConfig struct {

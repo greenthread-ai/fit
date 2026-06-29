@@ -71,7 +71,10 @@ func SupportedQuantizations(family string, native *api.NativeQuantConfig) []stri
 	case FamilyMLAMoELLM:
 		// MLA models in vLLM today commonly ship native fp8; AWQ/GPTQ paths are rare.
 		return []string{"bf16", "fp8"}
-	case FamilyHybridSSMLLM:
+	case FamilyHybridSSMLLM, FamilyHybridLinearLLM:
+		return []string{"bf16", "fp8"}
+	case FamilyEmbeddingLLM:
+		// Embedding models are small and almost always served at native precision.
 		return []string{"bf16", "fp8"}
 	}
 	return base

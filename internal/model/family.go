@@ -21,6 +21,8 @@ const (
 	FamilyMoELLM              = "moe_llm"
 	FamilyMLAMoELLM           = "mla_moe_llm"
 	FamilyHybridSSMLLM        = "hybrid_ssm_llm"
+	FamilyHybridLinearLLM     = "hybrid_linear_llm"
+	FamilyEmbeddingLLM        = "embedding_llm"
 	FamilyMultimodalVisionLLM = "multimodal_vision_llm"
 	FamilyMultimodalAudioLLM  = "multimodal_audio_llm"
 	FamilyMultimodalOmniLLM   = "multimodal_omni_llm"
@@ -29,10 +31,11 @@ const (
 
 // AttentionType strings used in the response.
 const (
-	AttnMHA = "mha"
-	AttnGQA = "gqa"
-	AttnMQA = "mqa"
-	AttnMLA = "mla"
+	AttnMHA    = "mha"
+	AttnGQA    = "gqa"
+	AttnMQA    = "mqa"
+	AttnMLA    = "mla"
+	AttnLinear = "linear" // hybrid linear/lightning attention (fixed-state layers)
 )
 
 // FamilyHandler builds a profile for a given architecture family from raw
@@ -64,10 +67,16 @@ func NewRegistry() *Registry {
 	r.register(&AudioEncDec{}, ArchAudioEncDec...)
 
 	// Manual overrides: any arch where the name-based heuristic in the
-	// generator misclassifies. Keep this list small and well-commented.
+	// generator misclassifies, or that postdates the last snapshot. Keep this
+	// list small and well-commented. Config-shape routing (detect.go) handles
+	// most cases; these are for arches the shape classifier can't reach
+	// (e.g. multimodal, which the text overrides deliberately skip).
 	//
-	// Examples to add over time:
-	//   r.byArch["FooBarForCausalLM"] = &MoE{}
+	//   MiniMax-M3 (minimax_m3_vl) is a sparse vision-language MoE. Route it to
+	//   the vision handler so the tower is sized; the MoE text backbone and its
+	//   (sparse-read, still growing) KV come from parseTextBackbone.
+	r.byArch["MiniMaxM3SparseForConditionalGeneration"] = &MultimodalVision{}
+	r.byArch["MiniMaxM3ForConditionalGeneration"] = &MultimodalVision{}
 	return r
 }
 
