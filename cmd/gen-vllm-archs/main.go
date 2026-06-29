@@ -123,7 +123,9 @@ func textFamily(a string) string {
 	switch {
 	case strings.HasPrefix(la, "deepseekv2") || strings.HasPrefix(la, "deepseekv3") ||
 		strings.HasPrefix(la, "deepseekv4") || strings.HasPrefix(la, "deepseekv32") ||
-		strings.Contains(la, "mlafor"):
+		strings.Contains(la, "mlafor") ||
+		// DeepSeek Sparse Attention MoE variants (GLM-5.2 GlmMoeDsaForCausalLM, etc).
+		strings.Contains(la, "moedsa") || strings.Contains(la, "dsafor"):
 		return "MLAMoE"
 	case strings.Contains(la, "moe") ||
 		strings.Contains(la, "mixtral") ||

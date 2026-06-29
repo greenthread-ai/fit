@@ -47,22 +47,25 @@ func textBackboneMeta(meta *hf.ModelMetadata) *hf.ModelMetadata {
 	return &clone
 }
 
-// looksMoE reports whether an HF config has the shape of an MoE LLM (e.g.
-// num_local_experts or num_experts is set). Used by multimodal handlers to
-// decide whether to delegate text-backbone parsing to MoE vs. Dense.
+// looksMoE reports whether an HF config has the shape of an MoE LLM (any of
+// num_local_experts / num_experts / n_routed_experts set). Used by multimodal
+// and pipeline handlers to delegate text-backbone parsing to MoE vs. Dense.
 func looksMoE(cfg *hf.HFConfig) bool {
 	if cfg == nil {
 		return false
 	}
-	return cfg.NumLocalExperts > 0 || cfg.NumExperts > 0
+	return cfg.IsMoE()
 }
 
-// parseTextBackbone runs the appropriate text-only handler (Dense or MoE)
-// based on the inner config and returns the resulting profile.
+// parseTextBackbone runs the right text-only handler for a multimodal model's
+// language backbone. It uses the same attention-shape classifier as top-level
+// routing, so an MLA, hybrid-linear, or SSM backbone (e.g. Qwen3.5's gated
+// DeltaNet, or a DeepSeek-VL MLA backbone) gets the correct KV geometry rather
+// than being sized as dense GQA. Falls back to Dense.
 func parseTextBackbone(meta *hf.ModelMetadata) (*api.ModelProfile, error) {
 	textMeta := textBackboneMeta(meta)
-	if looksMoE(textMeta.Config) {
-		return (&MoE{}).ParseProfile(textMeta)
+	if h, ok := classifyTextAttention(textMeta.Config); ok {
+		return h.ParseProfile(textMeta)
 	}
 	return (&Dense{}).ParseProfile(textMeta)
 }

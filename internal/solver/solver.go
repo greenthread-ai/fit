@@ -63,12 +63,14 @@ func (s *Solver) Plan(ctx context.Context, req api.PlanRequest) api.PlanResponse
 		return resp
 	}
 
-	// 3. Identify family + parse profile.
+	// 3. Identify family + parse profile. HandlerFor prefers config *shape*
+	// over the arch-name allowlist so MLA/DSA/linear-hybrid/pooling models
+	// route correctly even when the arch string is new or misclassified.
 	arch := ""
 	if len(meta.Config.Architectures) > 0 {
 		arch = meta.Config.Architectures[0]
 	}
-	handler, ok := s.Registry.Lookup(arch)
+	handler, _, ok := s.Registry.HandlerFor(meta)
 	if !ok {
 		resp.Verdict = api.VerdictModelUnsupported
 		resp.Error = &api.Error{

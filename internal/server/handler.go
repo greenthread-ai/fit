@@ -80,7 +80,7 @@ func (h *Handler) GetProfile(w http.ResponseWriter, r *http.Request) {
 	if len(meta.Config.Architectures) > 0 {
 		arch = meta.Config.Architectures[0]
 	}
-	handler, ok := h.Solver.Registry.Lookup(arch)
+	handler, _, ok := h.Solver.Registry.HandlerFor(meta)
 	if !ok {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"verdict":      api.VerdictModelUnsupported,

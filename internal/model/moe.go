@@ -34,18 +34,29 @@ func (m *MoE) ParseProfile(meta *hf.ModelMetadata) (*api.ModelProfile, error) {
 		headDim = cfg.HiddenSize / cfg.NumAttentionHeads
 	}
 
-	numExperts := cfg.NumLocalExperts
+	// Normalize expert counts across vendor naming (num_local_experts /
+	// num_experts / n_routed_experts). RoutedExperts() returns 0 only for a
+	// dense model misrouted here; guard to keep router/active math sane.
+	numExperts := cfg.RoutedExperts()
 	if numExperts == 0 {
-		numExperts = cfg.NumExperts
+		numExperts = 1
 	}
 	topK := cfg.NumExpertsPerTok
 	if topK == 0 {
 		topK = 2
 	}
+	if topK > numExperts {
+		topK = numExperts
+	}
 	moeIM := cfg.MoEIntermediateSize
 	if moeIM == 0 {
 		moeIM = cfg.IntermediateSize
 	}
+
+	// Shared expert(s): DeepSeek/GLM express n_shared_experts × moe_intermediate;
+	// Qwen-MoE uses shared_expert_intermediate_size. Normalized to a single
+	// total intermediate width.
+	_, sharedIM := cfg.SharedExpertParams()
 
 	denseLayers := cfg.FirstKDenseReplace
 	moeLayers := cfg.NumHiddenLayers - denseLayers
@@ -53,8 +64,8 @@ func (m *MoE) ParseProfile(meta *hf.ModelMetadata) (*api.ModelProfile, error) {
 	// Per-MoE-layer expert params: SwiGLU gate+up+down across all experts.
 	expertParamsPerLayer := int64(numExperts) * 3 * int64(cfg.HiddenSize) * int64(moeIM)
 	sharedExpertParamsPerLayer := int64(0)
-	if cfg.SharedExpertIntermediateSize > 0 {
-		sharedExpertParamsPerLayer = 3 * int64(cfg.HiddenSize) * int64(cfg.SharedExpertIntermediateSize)
+	if sharedIM > 0 {
+		sharedExpertParamsPerLayer = 3 * int64(cfg.HiddenSize) * int64(sharedIM)
 	}
 	routerParamsPerLayer := int64(cfg.HiddenSize) * int64(numExperts)
 
@@ -114,7 +125,7 @@ func (m *MoE) ParseProfile(meta *hf.ModelMetadata) (*api.ModelProfile, error) {
 			NumExperts:                   numExperts,
 			NumExpertsPerTok:             topK,
 			MoEIntermediateSize:          moeIM,
-			SharedExpertIntermediateSize: cfg.SharedExpertIntermediateSize,
+			SharedExpertIntermediateSize: sharedIM,
 			FirstKDenseReplace:           denseLayers,
 			ExpertParamsPerLayer:         expertParamsPerLayer,
 		},
