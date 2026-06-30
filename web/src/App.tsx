@@ -11,8 +11,6 @@ import { Field } from '@/components/field'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Separator } from '@/components/ui/separator'
 import { cn } from '@/lib/utils'
 import { readShareState, shareURL, writeShareState } from '@/lib/urlState'
 import type {
@@ -130,6 +128,8 @@ export default function App() {
           ...(hfToken ? { hf_token: hfToken } : {}),
           ...(m.dedicated ? { dedicated: true } : {}),
           ...(m.replicas && m.replicas > 1 ? { replicas: m.replicas } : {}),
+          // Per-model SLO inherits the shared workload but overrides its targets.
+          ...(m.slo ? { workload: { ...workload, slo: m.slo } } : {}),
         })),
       workload,
       constraints,
@@ -290,48 +290,10 @@ export default function App() {
                   </>
                 )}
               </div>
-
               {advanced && (
-                <>
-                  <Separator />
-                  <div>
-                    <p className="mb-2 text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
-                      SLOs <span className="font-normal normal-case tracking-normal">(0 = unconstrained · advisory in fit)</span>
-                    </p>
-                    <div className="grid grid-cols-2 gap-3">
-                      <Field label="TTFT p95 (ms)" htmlFor="slo-ttft" hint="Time To First Token, 95th percentile.">
-                        <Input
-                          id="slo-ttft"
-                          type="number"
-                          value={workload.slo.target_ttft_p95_ms ?? 0}
-                          onChange={(e) =>
-                            setWorkload({ ...workload, slo: { ...workload.slo, target_ttft_p95_ms: Number(e.target.value) } })
-                          }
-                        />
-                      </Field>
-                      <Field label="TPOT p95 (ms)" htmlFor="slo-tpot" hint="Time Per Output Token, 95th percentile.">
-                        <Input
-                          id="slo-tpot"
-                          type="number"
-                          value={workload.slo.target_tpot_p95_ms ?? 0}
-                          onChange={(e) =>
-                            setWorkload({ ...workload, slo: { ...workload.slo, target_tpot_p95_ms: Number(e.target.value) } })
-                          }
-                        />
-                      </Field>
-                      <Field label="Decode tok/s per user" htmlFor="slo-decode" hint="Sustained per-user output throughput." className="col-span-2">
-                        <Input
-                          id="slo-decode"
-                          type="number"
-                          value={workload.slo.target_decode_tps_per_user ?? 0}
-                          onChange={(e) =>
-                            setWorkload({ ...workload, slo: { ...workload.slo, target_decode_tps_per_user: Number(e.target.value) } })
-                          }
-                        />
-                      </Field>
-                    </div>
-                  </div>
-                </>
+                <p className="text-[11px] text-muted-foreground">
+                  SLO targets are set per model in the Models panel above.
+                </p>
               )}
             </CardContent>
           </Card>
@@ -410,10 +372,6 @@ export default function App() {
               </pre>
             </details>
           )}
-
-          <p className="text-[11px] text-muted-foreground">
-            Proxied via <Label className="font-mono">/api</Label>
-          </p>
         </div>
       </aside>
 

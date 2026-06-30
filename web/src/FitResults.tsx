@@ -102,15 +102,10 @@ function ModelCard({ m, color, advanced }: { m: FitModelResult; color: string; a
             )}
           </div>
         </div>
-        {m.fitted ? (
-          <Badge variant="success" className="shrink-0">
-            placed
-          </Badge>
-        ) : (
-          <Badge variant="destructive" className="shrink-0">
-            no fit
-          </Badge>
-        )}
+        <div className="flex shrink-0 items-center gap-1.5">
+          {m.fitted && cfg && !cfg.meets_slo && <Badge variant="warn">SLO missed</Badge>}
+          {m.fitted ? <Badge variant="success">placed</Badge> : <Badge variant="destructive">no fit</Badge>}
+        </div>
       </CardHeader>
       <CardContent className="space-y-3">
         {!m.fitted && <p className="text-xs text-destructive">{m.reason}</p>}

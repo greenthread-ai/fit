@@ -201,6 +201,12 @@ export interface ModelEntry {
   revision?: string
   dedicated?: boolean
   replicas?: number
+  // Per-model SLO targets (advanced). 0 / undefined = unconstrained.
+  slo?: {
+    target_ttft_p95_ms?: number
+    target_tpot_p95_ms?: number
+    target_decode_tps_per_user?: number
+  }
 }
 
 export interface FitModel {

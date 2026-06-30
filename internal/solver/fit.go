@@ -126,6 +126,7 @@ func (s *Solver) searchModel(ctx context.Context, req api.FitRequest, m api.FitM
 	if m.Workload != nil {
 		wl = *m.Workload
 	}
+	slo := wl.SLO      // per-model targets, kept for an advisory meets-SLO signal
 	wl.SLO = api.SLO{} // fitment-first: don't let SLO reject a placement
 	cons := req.Constraints
 	if m.Constraints != nil {
@@ -151,6 +152,9 @@ func (s *Solver) searchModel(ctx context.Context, req api.FitRequest, m api.FitM
 	}
 
 	best := pickFitmentBest(res.Configurations)
+	// SLO is advisory in fit: the config is placed regardless, but flag whether
+	// it meets the model's targets so the UI can surface a miss.
+	best.MeetsSLO = sloMet(slo, best.PerformanceEstimate)
 	p.cfg = best
 	p.alts = res.Configurations
 	p.perGPU = best.MemoryPerGPU.TotalUsed
@@ -232,6 +236,22 @@ func fitInfeasibleReason(verdict string) string {
 	default:
 		return "no feasible configuration found"
 	}
+}
+
+// sloMet reports whether a performance estimate meets the (advisory) SLO
+// targets. Zero targets are unconstrained. Mirrors the single-model SLO gate
+// minus the concurrency check (the fit packer owns concurrency).
+func sloMet(slo api.SLO, p api.PerfEstimate) bool {
+	if slo.TargetTTFTP95Ms > 0 && p.TTFTMsP95 > float64(slo.TargetTTFTP95Ms) {
+		return false
+	}
+	if slo.TargetTPOTP95Ms > 0 && p.TPOTMsP95 > float64(slo.TargetTPOTP95Ms) {
+		return false
+	}
+	if slo.TargetDecodeTPSPerUser > 0 && p.DecodeTokensPerSecPerUser < float64(slo.TargetDecodeTPSPerUser) {
+		return false
+	}
+	return true
 }
 
 func maxInt(a, b int) int {
