@@ -17,6 +17,73 @@ type Error struct {
 	Message string `json:"message"`
 }
 
+// FitResponse is the body for POST /v1/fit — multiple models packed onto one
+// shared GPU inventory with spatial co-tenancy.
+type FitResponse struct {
+	Verdict     string           `json:"verdict"`
+	Models      []FitModelResult `json:"models"`
+	Cluster     ClusterView      `json:"cluster"`
+	Warnings    []string         `json:"warnings,omitempty"`
+	Diagnostics *Diagnostics     `json:"diagnostics,omitempty"`
+	Error       *Error           `json:"error,omitempty"`
+}
+
+// Fit verdicts.
+const (
+	VerdictAllFit      = "all_fit"     // every model placed
+	VerdictPartialFit  = "partial_fit" // some models placed
+	VerdictNoneFit     = "none_fit"    // no model placed
+	VerdictFitNoModels = "no_models"   // request had no models
+)
+
+// FitModelResult is the per-model outcome within a fit plan.
+type FitModelResult struct {
+	Label        string         `json:"label"`
+	HFID         string         `json:"hf_id"`
+	Fitted       bool           `json:"fitted"`
+	Reason       string         `json:"reason,omitempty"` // why it did not fit
+	Dedicated    bool           `json:"dedicated,omitempty"`
+	Replicas     int            `json:"replicas,omitempty"`
+	ModelProfile *ModelProfile  `json:"model_profile,omitempty"`
+	// Chosen is the placed configuration (quant, topology, per-GPU memory,
+	// performance, vLLM command). It is the smallest-footprint memory-feasible
+	// config; SLO is advisory, not a filter.
+	Chosen       *Configuration  `json:"chosen,omitempty"`
+	Alternatives []Configuration `json:"alternatives,omitempty"` // other feasible configs (advanced)
+	GPUIDs       []string        `json:"gpu_ids,omitempty"`      // assigned GPU ids (all replicas)
+}
+
+// ClusterView is the cluster-wide placement picture: which models occupy each
+// GPU and how full each GPU is.
+type ClusterView struct {
+	GPUs       []GPUOccupancy `json:"gpus"`
+	TotalGPUs  int            `json:"total_gpus"`
+	UsedGPUs   int            `json:"used_gpus"` // GPUs hosting ≥1 model
+	TotalMemGB float64        `json:"total_mem_gb"`
+	UsedMemGB  float64        `json:"used_mem_gb"`
+	FreeMemGB  float64        `json:"free_mem_gb"`
+}
+
+// GPUOccupancy describes one GPU's tenants and remaining capacity.
+type GPUOccupancy struct {
+	ID         string      `json:"id"`
+	Node       string      `json:"node"`
+	SKU        string      `json:"sku"`
+	CapacityGB float64     `json:"capacity_gb"`        // memory_free_gb the user reported
+	UsableGB   float64     `json:"usable_gb"`          // capacity × gpu_memory_utilization
+	Tenants    []GPUTenant `json:"tenants,omitempty"`
+	UsedGB     float64     `json:"used_gb"`
+	FreeGB     float64     `json:"free_gb"`            // usable − used
+	Dedicated  bool        `json:"dedicated,omitempty"` // locked to a single model
+}
+
+// GPUTenant is one model's footprint on a shared GPU.
+type GPUTenant struct {
+	Label  string  `json:"label"`
+	HFID   string  `json:"hf_id"`
+	UsedGB float64 `json:"used_gb"` // this model's per-GPU memory footprint
+}
+
 const (
 	VerdictFeasible          = "feasible"
 	VerdictInfeasibleOOM     = "infeasible_oom"

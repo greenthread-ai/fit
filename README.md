@@ -94,7 +94,18 @@ See [`.env.example`](./.env.example) for the complete list.
 | GET    | `/api/v1/readyz`                          | Readiness (constants + HF reachable). |
 | GET    | `/api/v1/gpus`                            | Built-in GPU SKU catalog.            |
 | GET    | `/api/v1/models/{owner}/{repo}/profile`   | Model introspection (no planning).   |
-| POST   | `/api/v1/plan`                            | Main endpoint. Returns ranked configs. |
+| POST   | `/api/v1/plan`                            | Single model → ranked configs.       |
+| POST   | `/api/v1/fit`                             | **Multiple models on a shared GPU pool** → per-model placement + cluster occupancy, with spatial co-tenancy (models packed onto the same GPU when memory fits). Fitment first; SLO/throughput advisory. |
+
+### Multi-model fit
+
+`/api/v1/fit` takes a working set of models and one shared inventory and returns
+how they all fit together: for each model the smallest-footprint memory-feasible
+config and its assigned GPUs, plus a `cluster` view of every GPU's tenants and
+remaining capacity. Models may **co-tenant** a GPU (the GreenThread sharing
+model) or be pinned `dedicated`. The web UI builds this request, shows the
+cluster placement map, and encodes the entire setup (models + GPUs + settings)
+into the URL hash so a **Share** button copies a link that reproduces it.
 
 Request/response schemas are documented in [SPEC.md §2](./SPEC.md).
 

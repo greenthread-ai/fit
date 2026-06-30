@@ -36,6 +36,7 @@ func NewRouter(h *Handler, mws ...func(http.Handler) http.Handler) http.Handler 
 	r.Get("/v1/gpus", h.GetGPUs)
 	r.Get("/v1/models/{owner}/{repo}/profile", h.GetProfile)
 	r.Post("/v1/plan", h.PostPlan)
+	r.Post("/v1/fit", h.PostFit)
 	return r
 }
 
@@ -112,6 +113,22 @@ func (h *Handler) PostPlan(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := h.Solver.Plan(r.Context(), req)
 	resp.ResponseID = RequestIDFromContext(r.Context())
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *Handler) PostFit(w http.ResponseWriter, r *http.Request) {
+	var req api.FitRequest
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		writeError(w, httpError{Code: http.StatusBadRequest, Body: api.Error{Code: "INVALID_JSON", Message: err.Error()}})
+		return
+	}
+	if err := req.Validate(); err != nil {
+		writeError(w, httpError{Code: http.StatusBadRequest, Body: api.Error{Code: "VALIDATION_FAILED", Message: err.Error()}})
+		return
+	}
+	resp := h.Solver.Fit(r.Context(), req)
 	writeJSON(w, http.StatusOK, resp)
 }
 
