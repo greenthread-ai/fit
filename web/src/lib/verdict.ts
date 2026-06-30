@@ -9,6 +9,10 @@ interface VerdictMeta {
 const VERDICTS: Record<string, VerdictMeta> = {
   feasible: { label: 'Feasible', tone: 'success', description: 'At least one configuration fits and meets the SLOs.' },
   fit_ok: { label: 'Fits', tone: 'success' },
+  all_fit: { label: 'All models fit', tone: 'success', description: 'Every model was placed on the shared GPU inventory.' },
+  partial_fit: { label: 'Partial fit', tone: 'warn', description: 'Some models fit; others could not be placed.' },
+  none_fit: { label: 'Nothing fits', tone: 'destructive', description: 'No model could be placed on the inventory.' },
+  no_models: { label: 'No models', tone: 'muted', description: 'Add a model to plan.' },
   infeasible_oom: {
     label: 'Out of memory',
     tone: 'destructive',

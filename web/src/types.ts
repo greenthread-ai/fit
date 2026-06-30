@@ -190,3 +190,96 @@ export interface SkuRow {
   vendor: string
   memory_gb: number
 }
+
+// ---- Multi-model fit (POST /v1/fit) ----
+
+// ModelEntry is one row in the editable working set of models. `uid` is a
+// client-only key for React lists and is not sent to the server.
+export interface ModelEntry {
+  uid: string
+  hf_id: string
+  revision?: string
+  dedicated?: boolean
+  replicas?: number
+  // Per-model SLO targets (advanced). 0 / undefined = unconstrained.
+  slo?: {
+    target_ttft_p95_ms?: number
+    target_tpot_p95_ms?: number
+    target_decode_tps_per_user?: number
+  }
+}
+
+export interface FitModel {
+  hf_id: string
+  revision?: string
+  hf_token?: string
+  label?: string
+  dedicated?: boolean
+  replicas?: number
+}
+
+export interface FitRequest {
+  models: FitModel[]
+  workload: Workload
+  constraints: Constraints
+  inventory: { nodes: Node[] }
+}
+
+export interface FitResponse {
+  verdict: string
+  models: FitModelResult[]
+  cluster: ClusterView
+  warnings?: string[]
+  diagnostics?: Diagnostics
+  error?: { code: string; message: string }
+}
+
+export interface FitModelResult {
+  label: string
+  hf_id: string
+  fitted: boolean
+  reason?: string
+  dedicated?: boolean
+  replicas?: number
+  model_profile?: ModelProfile
+  chosen?: Configuration
+  alternatives?: Configuration[]
+  gpu_ids?: string[]
+}
+
+export interface ClusterView {
+  gpus: GPUOccupancy[]
+  total_gpus: number
+  used_gpus: number
+  total_mem_gb: number
+  used_mem_gb: number
+  free_mem_gb: number
+}
+
+export interface GPUOccupancy {
+  id: string
+  node: string
+  sku: string
+  capacity_gb: number
+  usable_gb: number
+  tenants?: GPUTenant[]
+  used_gb: number
+  free_gb: number
+  dedicated?: boolean
+}
+
+export interface GPUTenant {
+  label: string
+  hf_id: string
+  used_gb: number
+}
+
+// ShareState is the full UI state encoded into the URL hash for sharing.
+export interface ShareState {
+  v: 1
+  models: ModelEntry[]
+  workload: Workload
+  constraints: Constraints
+  nodes: Node[]
+  advanced?: boolean
+}
